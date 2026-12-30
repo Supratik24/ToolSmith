@@ -1,0 +1,19 @@
+A generated tool failed its tests. Fix it.
+
+Spec: {spec}
+Current code:
+{code}
+Tests:
+{tests}
+Pytest output (attempt {attempt} of {max_attempts}):
+{error_log}
+
+First decide who is wrong: the CODE or the TEST. A test is wrong only if
+its expected value contradicts the spec. Then return the corrected file.
+If the output says BLOCKED, the code used a forbidden import or call: rewrite it
+without that (standard library + {allowed_packages} only; no eval, exec, subprocess,
+os.system, network or file deletion).
+
+Return only JSON:
+{"diagnosis": "one sentence", "fix_target": "code" | "test",
+ "code": "<full corrected code>", "tests": "<full tests, changed only if fix_target is test>"}

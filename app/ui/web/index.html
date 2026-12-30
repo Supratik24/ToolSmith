@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToolSmith</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e4e4df; --accent:#2f6fde;
+          --ok:#1f8a4c; --warn:#b7791f; --bad:#c53030; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 28px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:20px; } header p { margin:2px 0 0; color:var(--muted); }
+  main { display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap:20px; padding:20px 28px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  textarea { width:100%; min-height:70px; font:inherit; padding:10px; border:1px solid var(--line); border-radius:8px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  button { font:inherit; padding:8px 16px; border-radius:8px; border:0; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  select { font:inherit; padding:6px; border-radius:8px; border:1px solid var(--line); min-width:180px; }
+  #trace { list-style:none; padding:0; margin:12px 0 0; max-height:380px; overflow:auto; font-size:13px; }
+  #trace li { padding:4px 0; border-bottom:1px dashed var(--line); display:flex; gap:8px; }
+  #trace .t { color:var(--muted); min-width:48px; font-variant-numeric:tabular-nums; }
+  #trace .n { min-width:62px; color:var(--muted); }
+  .tests_passed,.tool_saved { color:var(--ok); } .tests_failed,.debug,.llm_failover { color:var(--warn); }
+  .safety_block,.tool_failed,.error { color:var(--bad); }
+  #answer { white-space:pre-wrap; margin-top:12px; }
+  #outputs img { max-width:100%; border:1px solid var(--line); border-radius:8px; margin-top:10px; }
+  .stats { display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; }
+  .stat { border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .stat b { display:block; font-size:20px; font-variant-numeric:tabular-nums; } .stat span { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:12px; }
+  td, th { text-align:left; padding:5px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
+  code { font-size:12px; }
+</style>
+</head>
+<body>
+<header><h1>ToolSmith</h1><p>An agent that writes, tests and saves its own Python tools, then reuses them.</p></header>
+<main>
+  <section>
+    <h2>Task</h2>
+    <textarea id="task">Convert the prices in prices_inr.csv from INR to USD (1 USD = 83 INR) and plot a bar chart of the USD prices.</textarea>
+    <div class="row">
+      <select id="files" multiple size="3" aria-label="Input files"></select>
+      <input type="file" id="upload" aria-label="Upload a file">
+      <button id="go">Run</button>
+    </div>
+    <ul id="trace"></ul>
+    <div id="answer"></div>
+    <div id="outputs"></div>
+  </section>
+  <section>
+    <h2>Library</h2>
+    <div class="stats" id="stats"></div>
+    <table><thead><tr><th>Tool</th><th>Used</th><th>Signature</th></tr></thead><tbody id="tools"></tbody></table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function loadFiles(select = []) {
+  const names = await (await fetch("/files")).json();
+  $("files").innerHTML = names.map(n => `<option ${select.includes(n) || n === "prices_inr.csv" ? "selected" : ""}>${esc(n)}</option>`).join("");
+}
+async function loadLibrary() {
+  const s = await (await fetch("/stats")).json();
+  const cards = [["Tools created", s.tools_created], ["Tests passed", s.tests_passed], ["Reuse count", s.reuse_count],
+                 ["Time saved (s)", s.time_saved_seconds], ["Runs", s.runs],
+                 ["Run success", s.run_success_rate == null ? "-" : Math.round(s.run_success_rate * 100) + "%"]];
+  $("stats").innerHTML = cards.map(([k, v]) => `<div class="stat"><b>${esc(v ?? 0)}</b><span>${k}</span></div>`).join("");
+  const tools = await (await fetch("/tools")).json();
+  $("tools").innerHTML = tools.map(t => `<tr><td><b>${esc(t.name)}</b> v${t.version}<br><span style="color:#6b6b66">${esc(t.description)}</span></td>
+    <td>${t.usage_count}</td><td><code>${esc(t.signature)}</code></td></tr>`).join("") || "<tr><td colspan=3>Empty - run a task.</td></tr>";
+}
+$("upload").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  const r = await (await fetch("/upload", {method: "POST", body: fd})).json();
+  await loadFiles([r.name]);
+};
+$("go").onclick = () => {
+  $("go").disabled = true; $("trace").innerHTML = ""; $("answer").textContent = ""; $("outputs").innerHTML = "";
+  const files = [...$("files").selectedOptions].map(o => o.value);
+  const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/trace");
+  let t0 = null;
+  ws.onopen = () => ws.send(JSON.stringify({task: $("task").value, files}));
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.type === "event") {
+      const e = msg.event; t0 = t0 ?? e.ts;
+      if (["llm_call", "code", "answer"].includes(e.type)) return;
+      const li = document.createElement("li"); li.className = e.type;
+      li.innerHTML = `<span class="t">${(e.ts - t0).toFixed(1)}s</span><span class="n">${esc(e.node)}</span><span>${esc(e.message)}</span>`;
+      $("trace").appendChild(li); li.scrollIntoView({block: "nearest"});
+    } else if (msg.type === "result") {
+      const r = msg.result;
+      $("answer").textContent = r.answer + `\n\n${r.duration}s · built ${r.tools_built.length} · reused ${r.tools_reused.length} · ${r.llm_calls} LLM calls`;
+      $("outputs").innerHTML = r.outputs.filter(o => /\.(png|jpe?g|svg)$/i.test(o))
+        .map(o => `<img alt="tool output" src="/runs/${r.id}/outputs/${encodeURIComponent(o.split(/[\\/]/).pop())}">`).join("");
+      ws.close(); $("go").disabled = false; loadLibrary();
+    } else { $("answer").textContent = "Error: " + msg.error; ws.close(); $("go").disabled = false; }
+  };
+  ws.onerror = () => { $("answer").textContent = "Connection error."; $("go").disabled = false; };
+};
+loadFiles(); loadLibrary();
+</script>
+</body>
+</html>

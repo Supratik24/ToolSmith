@@ -1,0 +1,49 @@
+# docker compose --profile build build sandbox   # once: build the sandbox image
+# docker compose up                               # API on :8000, Streamlit UI on :8501
+#
+# The app containers start sandbox containers through the host's Docker socket. Sandbox work folders
+# live in /tmp/toolsmith-work, mounted at the SAME path so the Docker daemon can bind them.
+services:
+  sandbox:
+    build: ./sandbox
+    image: toolsmith-sandbox
+    profiles: ["build"]
+
+  api:
+    build: .
+    command: uvicorn app.main:api --host 0.0.0.0 --port 8000
+    ports: ["8000:8000"]
+    env_file: .env
+    environment:
+      SANDBOX_MODE: docker
+      SANDBOX_WORKDIR: /tmp/toolsmith-work
+      OLLAMA_BASE_URL: http://host.docker.internal:11434/v1
+      TOOLSMITH_HOME: /data/library
+      TOOLSMITH_RUNS: /data/runs
+    user: root  # needs the Docker socket
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/toolsmith-work:/tmp/toolsmith-work
+      - toolsmith-data:/data
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  ui:
+    build: .
+    command: streamlit run app/ui/streamlit_app.py --server.port=8501 --server.address=0.0.0.0
+    ports: ["8501:8501"]
+    env_file: .env
+    environment:
+      SANDBOX_MODE: docker
+      SANDBOX_WORKDIR: /tmp/toolsmith-work
+      OLLAMA_BASE_URL: http://host.docker.internal:11434/v1
+      TOOLSMITH_HOME: /data/library
+      TOOLSMITH_RUNS: /data/runs
+    user: root
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/toolsmith-work:/tmp/toolsmith-work
+      - toolsmith-data:/data
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+volumes:
+  toolsmith-data:

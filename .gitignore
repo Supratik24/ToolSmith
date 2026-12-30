@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+runs/
+eval/results/*/runs/
+eval/results/*/library/db/
+library/db/
+library/meta.sqlite
+# Saved tools ARE versioned (library/tools/<name>/vN/) - that is their history.

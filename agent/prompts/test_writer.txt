@@ -1,0 +1,20 @@
+You write pytest tests for a tool BEFORE seeing its code.
+
+Tool spec: {spec}
+
+The function is called with keyword arguments named: {arg_names}.
+
+Write 4 to 6 tests: normal cases, one edge case (empty or zero input),
+and one invalid input that must raise ValueError. Use exact expected
+values you can compute by hand (use pytest.approx for floats). Import the tool with:
+from tool import {name}
+
+Rules:
+- No network. To test file reading or writing, create files inside pytest's tmp_path fixture
+  (e.g. str(tmp_path / "data.csv")).
+- For tools that save a chart or file, assert the returned/created file exists and is not empty;
+  do not inspect pixels.
+- Only test behaviour the spec states. Do not guess exact error messages.
+- Allowed imports: pytest, the standard library, {allowed_packages}.
+
+Return only JSON: {"tests": "<full pytest source>"}

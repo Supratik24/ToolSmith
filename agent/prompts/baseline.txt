@@ -1,0 +1,10 @@
+You solve a task by writing ONE self-contained Python script (no tool library is available).
+
+Task: {task}
+Files available in the working directory: {files}
+Save any output files (charts, CSVs) inside the folder "outputs/" (create it).
+
+Rules: standard library and {allowed_packages} only; no network; no eval, exec or subprocess.
+The script must print the final answer to stdout, with numbers exactly as computed.
+{previous_error}
+Return only JSON: {"code": "<full python script>"}

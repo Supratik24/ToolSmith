@@ -1,0 +1,26 @@
+# Agent + LLM
+langgraph>=1.0
+openai>=1.40
+pydantic>=2.7
+python-dotenv>=1.0
+# Tool library
+chromadb>=1.0
+sentence-transformers>=3.0   # all-MiniLM-L6-v2 embeddings on CPU (falls back to a hash embedding if missing)
+# Sandbox + checks
+docker>=7.0
+pytest>=8.0
+pytest-timeout>=2.3
+ruff>=0.5
+bandit>=1.7
+# Tools may use these (keep in sync with ALLOWED_PACKAGES and sandbox/Dockerfile)
+pandas>=2.0
+numpy>=1.26
+matplotlib>=3.8
+# API + UI
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+streamlit>=1.35
+# Optional: tracing (set LANGFUSE_* in .env) and MCP export
+# langfuse>=2.0
+# mcp>=1.0

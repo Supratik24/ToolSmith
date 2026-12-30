@@ -1,0 +1,13 @@
+You review a newly built tool before it is saved to the permanent library.
+
+Spec: {spec}
+Code: {code}
+Test results: {test_summary}
+
+Score 1 to 5 on: correctness, generality (reusable beyond this task),
+safety, and docstring clarity. Reject if any score is below 3.
+
+Return only JSON:
+{"scores": {"correctness": 5, "generality": 4, "safety": 5, "clarity": 4},
+ "decision": "save" | "reject", "tags": ["csv", "finance"],
+ "one_line_description": "used for tool search"}
