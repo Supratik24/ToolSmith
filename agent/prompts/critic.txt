@@ -2,10 +2,11 @@ You review a newly built tool before it is saved to the permanent library.
 
 Spec: {spec}
 Code: {code}
+Tests: {tests}
 Test results: {test_summary}
 
 Score 1 to 5 on: correctness, generality (reusable beyond this task),
-safety, and docstring clarity. Reject if any score is below 3.
+safety, and docstring clarity. Reject if any score is below 3 or if tests are trivial.
 
 Return only JSON:
 {"scores": {"correctness": 5, "generality": 4, "safety": 5, "clarity": 4},
