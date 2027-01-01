@@ -1,10 +1,14 @@
 """Shared state passed between LangGraph nodes, plus the JSON reply schemas of every agent."""
 from __future__ import annotations
 
+import keyword
 import re
+import sys
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+import config
 
 
 class AgentState(BaseModel):
@@ -26,6 +30,7 @@ class AgentState(BaseModel):
     dependencies: list[str] = Field(default_factory=list)
     attempts: int = 0
     tests_passed: bool = False
+    debug_error: bool = False
     test_log: str = ""
     test_summary: str = ""
     build_started: float = 0.0
@@ -43,12 +48,22 @@ class AgentState(BaseModel):
     tools_attempted: int = 0
 
 
+_RESERVED_NAMES = (
+    set(keyword.kwlist)
+    | set(getattr(sys, "stdlib_module_names", ()))
+    | {p.split(".")[0] for p in config.ALLOWED_PACKAGES}
+    | {"tool", "pytest", "driver", "dateutil", "scipy", "sklearn", "pil", "builtins"}
+)
+
+
 # --------------------------------------------------------------------------- agent replies
 def snake(name: str) -> str:
     s = re.sub(r"[^0-9a-zA-Z]+", "_", str(name)).strip("_").lower()
     s = re.sub(r"_+", "_", s)
     if not s or s[0].isdigit():
         s = "tool_" + s
+    if s in _RESERVED_NAMES:
+        s = ("tool_" + s)[:60]
     return s[:60]
 
 
