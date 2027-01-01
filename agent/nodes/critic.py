@@ -19,22 +19,26 @@ def run(state: AgentState) -> dict:
     description, tags, scores, note = spec.get("purpose", ""), [], {}, ""
 
     if state.use_critic:
-        prompt = render("critic", spec=spec_text(spec), code=state.code, test_summary=state.test_summary)
+        prompt = render("critic", spec=spec_text(spec), code=state.code, tests=state.tests,
+                        test_summary=state.test_summary)
         try:
             review = get_client().complete_json("critic", prompt, CriticReply, temperature=0)
             scores = {k: review.scores.get(k, 0) for k in CRITERIA}
             low = [k for k, v in scores.items() if v < config.CRITIC_MIN_SCORE]
-            emit("critic", "review", f"scores {scores} -> {'reject' if low else 'save'}",
-                 {"scores": scores, "decision": "reject" if low else "save"})
-            if low:
-                reason = f"critic rejected it (low {', '.join(low)}: {scores})"
+            rejected = bool(low) or review.decision == "reject"
+            emit("critic", "review", f"scores {scores} -> {'reject' if rejected else 'save'}",
+                 {"scores": scores, "decision": "reject" if rejected else "save"})
+            if rejected:
+                reason = (f"critic rejected it (low {', '.join(low)}: {scores})" if low
+                          else f"critic rejected it (decision=reject, scores={scores})")
                 emit("tool_failed", "review", f"'{name}' not saved: {reason}")
                 return {"failed_tools": state.failed_tools + [{"name": name, "reason": reason}], "current_spec": None}
             description = review.one_line_description or description
             tags = review.tags
         except LLMError as e:
-            note = "critic unavailable; saved on test evidence"
-            emit("error", "review", f"critic failed ({e}); saving on test evidence alone")
+            reason = f"critic unavailable ({e}); refusing unreviewed save"
+            emit("tool_failed", "review", f"'{name}' not saved: {reason}")
+            return {"failed_tools": state.failed_tools + [{"name": name, "reason": reason}], "current_spec": None}
     else:
         note = "critic disabled"
 
