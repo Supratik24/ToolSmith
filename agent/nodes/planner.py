@@ -1,11 +1,32 @@
 """Planner: searches the tool library, then splits the task into use_tool / build_tool steps."""
 from __future__ import annotations
 
+import re
+
 from agent.events import emit
 from agent.nodes.common import describe_tools, render
 from agent.state import AgentState, Plan, ToolSpec
 from library.store import get_library
 from llm.client import LLMError, get_client
+
+_STEP_REF = re.compile(r"^\$step(\d+)(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
+
+
+def _bad_step_refs(val, current_id: int) -> list[str]:
+    bad: list[str] = []
+    if isinstance(val, str):
+        m = _STEP_REF.match(val)
+        if m:
+            sid = int(m.group(1))
+            if sid < 1 or sid >= current_id:
+                bad.append(f"step {current_id} references invalid/future step {val!r}")
+    elif isinstance(val, list):
+        for item in val:
+            bad.extend(_bad_step_refs(item, current_id))
+    elif isinstance(val, dict):
+        for item in val.values():
+            bad.extend(_bad_step_refs(item, current_id))
+    return bad
 
 
 def run(state: AgentState) -> dict:
@@ -25,9 +46,11 @@ def run(state: AgentState) -> dict:
 
     steps, specs, seen_specs = [], [], set()
     known = {t["name"] for t in retrieved}
+    errors = list(state.errors)
     for i, step in enumerate(plan.steps, start=1):
         s = step.model_dump()
         s["id"] = i
+        errors.extend(_bad_step_refs(s.get("inputs", {}), i))
         name = s["tool"]
         if s["action"] == "build_tool":
             if lib.has_active(name):
@@ -53,4 +76,5 @@ def run(state: AgentState) -> dict:
     emit("plan", "plan", plan.reasoning or f"{len(steps)} step(s)",
          {"steps": [{"id": s["id"], "action": s["action"], "tool": s["tool"], "inputs": s["inputs"]} for s in steps],
           "new_tools": [sp["name"] for sp in specs]})
-    return {"retrieved_tools": retrieved, "plan": steps, "reasoning": plan.reasoning, "pending_specs": specs}
+    return {"retrieved_tools": retrieved, "plan": steps, "reasoning": plan.reasoning, "pending_specs": specs,
+            "errors": errors}
