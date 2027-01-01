@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 import config
@@ -11,18 +12,20 @@ from agent.state import AgentState
 from library.store import get_library
 from llm.client import LLMError, get_client
 from sandbox.runner import execute
-
-MARKER = "__TOOLSMITH_RESULTS__"
+from sandbox.safety import check_code
 
 # Trusted driver (written by us, not the LLM): imports each tool and calls it with the plan's inputs,
 # passing earlier outputs via "$stepN" / "$stepN.key" references. Everything runs in one sandbox process
-# so tools can hand DataFrames and other rich objects to each other.
+# so tools can hand DataFrames and other rich objects to each other. Results are written to a dedicated
+# per-run JSON file (never parsed out of truncated/spoofable stdout).
 DRIVER = r'''
-import json, os, sys, traceback, importlib
-sys.path.insert(0, os.path.join(os.getcwd(), "tools"))
+import json, os, re, sys, traceback, importlib
+_ROOT = os.getcwd()
+sys.path.insert(0, os.path.join(_ROOT, "tools"))
 os.makedirs("outputs", exist_ok=True)
 plan = json.load(open("plan.json", encoding="utf-8"))
 values, records = {}, []
+_STEP_REF = re.compile(r"^\$step(\d+)(?:\.([A-Za-z_][A-Za-z0-9_]*))?$")
 
 def preview(v):
     try:
@@ -43,15 +46,20 @@ class Missing(Exception):
     pass
 
 def resolve(v):
-    if isinstance(v, str) and v.startswith("$step"):
-        ref, _, key = v[5:].partition(".")
-        sid = int(ref)
-        if sid not in values:
-            raise Missing(f"step {sid} has no result")
-        out = values[sid]
-        if key:
-            out = out[key] if isinstance(out, dict) else getattr(out, key)
-        return out
+    if isinstance(v, str):
+        m = _STEP_REF.match(v)
+        if m:
+            sid = int(m.group(1))
+            key = m.group(2)
+            if sid not in values:
+                raise Missing(f"step {sid} has no result")
+            out = values[sid]
+            if key:
+                if key.startswith("_"):
+                    raise ValueError(f"forbidden key lookup: {key}")
+                out = out[key] if isinstance(out, dict) else getattr(out, key)
+            return out
+        return v
     if isinstance(v, list):
         return [resolve(x) for x in v]
     if isinstance(v, dict):
@@ -77,28 +85,59 @@ for step in plan:
         rec["traceback"] = traceback.format_exc()[-1200:]
     records.append(rec)
 
-print("''' + MARKER + r'''" + json.dumps(records))
+with open(os.path.join(_ROOT, "__RESULT_FILE__"), "w", encoding="utf-8") as _rf:
+    json.dump(records, _rf)
 '''
 
 
 def run_plan(steps: list[dict], unavailable: dict[str, str], file_paths: dict[str, str],
              outputs_dir: Path) -> tuple[list[dict], list[Path], str]:
     lib = get_library()
-    names = sorted({s["tool"] for s in steps if s["tool"] not in unavailable})
+    local_unavail = dict(unavailable)
+    names = sorted({s["tool"] for s in steps if s["tool"] not in local_unavail})
     modules = lib.modules_for(names)
+
+    # Re-verify every loaded tool & composed dependency before executing in the sandbox.
+    failed_mods: dict[str, str] = {}
+    infos = {mod_name: lib.get(mod_name) for mod_name in modules}
+    for mod_name, src in modules.items():
+        info = infos[mod_name]
+        uses = set(info.get("uses_tools", [])) if info else set()
+        chk = check_code(src, function_name=mod_name, extra_modules=uses, run_linters=False)
+        if not chk.ok:
+            failed_mods[mod_name] = "saved tool failed safety check: " + "; ".join(chk.issues)
+    changed = bool(failed_mods)
+    while changed:
+        changed = False
+        for mod_name, info in infos.items():
+            if mod_name in failed_mods or not info:
+                continue
+            for dep in info.get("uses_tools", []):
+                if dep in failed_mods:
+                    failed_mods[mod_name] = f"dependency '{dep}' failed safety check"
+                    changed = True
+                    break
+    for mod_name, reason in failed_mods.items():
+        local_unavail.setdefault(mod_name, reason)
+
     plan = []
     for s in steps:
-        reason = unavailable.get(s["tool"]) or (None if s["tool"] in modules else "tool not in library")
+        reason = local_unavail.get(s["tool"]) or (None if s["tool"] in modules else "tool not in library")
         plan.append({"id": s["id"], "tool": s["tool"], "inputs": s.get("inputs", {}),
                      **({"unavailable": f"tool '{s['tool']}' unavailable: {reason}"} if reason else {})})
-    files: dict = {"driver.py": DRIVER, "plan.json": json.dumps(plan)}
-    files.update({f"tools/{n}.py": src for n, src in modules.items()})
+    res_file = f".ts_res_{uuid.uuid4().hex}.json"
+    driver_src = DRIVER.replace("__RESULT_FILE__", res_file)
+    files: dict = {"driver.py": driver_src, "plan.json": json.dumps(plan)}
+    files.update({f"tools/{n}.py": src for n, src in modules.items() if n not in failed_mods})
     files.update({name: Path(p) for name, p in file_paths.items()})
-    result = execute(files, ["python", "driver.py"], collect="outputs", collect_to=outputs_dir)
+    result = execute(files, ["python", "driver.py"], collect="outputs", collect_to=outputs_dir,
+                     result_file=res_file)
     records = []
-    for line in result.log.splitlines():
-        if line.startswith(MARKER):
-            records = json.loads(line[len(MARKER):])
+    if result.result_text:
+        try:
+            records = json.loads(result.result_text)
+        except json.JSONDecodeError:
+            records = []
     if not records:
         err = "sandbox run crashed: " + result.log[-800:]
         records = [{"id": s["id"], "tool": s["tool"], "ok": False, "error": err} for s in plan]
