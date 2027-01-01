@@ -15,22 +15,21 @@ def run(state: AgentState) -> dict:
         return {"tests_passed": False, "test_summary": "no code", "test_log": state.test_log or "no code generated"}
 
     uses = set(spec.get("uses_tools", []))
-    code_check = check_code(state.code, function_name=name, extra_modules=uses)
-    test_check = check_code(state.tests, for_tests=True, extra_modules=uses, run_linters=False)
-    if "def test_" not in state.tests:
-        test_check.ok = False
-        test_check.issues.append("the test file contains no test functions")
+    expected_params = set((spec.get("inputs") or {}).keys()) if spec.get("inputs") else None
+    code_check = check_code(state.code, function_name=name, extra_modules=uses, expected_params=expected_params)
+    test_check = check_code(state.tests, for_tests=True, extra_modules=uses, run_linters=False, require_tests=True)
     if not code_check.ok or not test_check.ok:
         report = "\n".join(filter(None, [
             "CODE:\n" + code_check.report() if not code_check.ok else "",
             "TESTS:\n" + test_check.report() if not test_check.ok else ""]))
-        only_syntax = all("SyntaxError" in i for i in code_check.issues + test_check.issues)
+        all_issues = code_check.issues + test_check.issues
+        only_syntax = all("SyntaxError" in i for i in all_issues)
         msg = (f"static check rejected '{name}': syntax error, nothing was run" if only_syntax
                else f"static safety check blocked '{name}' before execution")
-        emit("safety_block" if not code_check.ok and not only_syntax else "tests_failed", "test", msg,
+        emit("safety_block" if not only_syntax else "tests_failed", "test", msg,
              {"report": report})
         return {"tests_passed": False, "test_log": report, "test_summary": "blocked by safety check",
-                "safety_blocks": state.safety_blocks + int(any("SyntaxError" not in i for i in code_check.issues))}
+                "safety_blocks": state.safety_blocks + int(any("SyntaxError" not in i for i in all_issues))}
 
     modules = get_library().modules_for(sorted(uses))
     result = run_tests(state.code, state.tests, modules=modules)
