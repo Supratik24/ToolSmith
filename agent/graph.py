@@ -23,6 +23,10 @@ def _after_test(s: AgentState) -> str:
     return "debug" if s.attempts < config.MAX_DEBUG_ATTEMPTS else "give_up"
 
 
+def _after_debug(s: AgentState) -> str:
+    return "give_up" if s.debug_error else "test"
+
+
 def _next_tool_or_execute(s: AgentState) -> str:
     return "build" if s.pending_specs else "execute"
 
@@ -41,7 +45,7 @@ def build_graph():
     g.add_conditional_edges("plan", _next_tool_or_execute, {"build": "build", "execute": "execute"})
     g.add_edge("build", "test")
     g.add_conditional_edges("test", _after_test, {"review": "review", "debug": "debug", "give_up": "give_up"})
-    g.add_edge("debug", "test")
+    g.add_conditional_edges("debug", _after_debug, {"test": "test", "give_up": "give_up"})
     g.add_conditional_edges("give_up", _next_tool_or_execute, {"build": "build", "execute": "execute"})
     g.add_conditional_edges("review", _next_tool_or_execute, {"build": "build", "execute": "execute"})
     g.add_edge("execute", END)
@@ -78,8 +82,9 @@ def run_task(task: str, files: list[str | Path] | None = None, *, use_critic: bo
     duration = round(time.time() - started, 2)
 
     steps = final.step_results
-    # Success = every planned step ran (or nothing needed running) and nothing in the pipeline errored.
-    success = not final.errors and all(r.get("ok") for r in steps) and bool(final.answer)
+    # Success = at least one planned step ran, all succeeded, no tools failed, and an answer was written.
+    success = (bool(steps) and not final.failed_tools and not final.errors
+               and all(r.get("ok") for r in steps) and bool(final.answer))
     reused = sorted({r["tool"] for r in steps if r.get("ok") and r["tool"] not in final.built_tools})
     summary = {
         "id": run_id, "task": task, "setup": setup, "started": started, "duration": duration, "success": int(success),
