@@ -31,20 +31,32 @@ def signature_of(code: str, name: str) -> str:
     except SyntaxError:
         return f"{name}(...)"
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == name:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
             a = node.args
             parts = []
-            defaults = [None] * (len(a.args) - len(a.defaults)) + list(a.defaults)
-            for arg, d in zip(a.args, defaults):
+            pos = list(a.posonlyargs) + list(a.args)
+            defaults = [None] * (len(pos) - len(a.defaults)) + list(a.defaults)
+            for idx, (arg, d) in enumerate(zip(pos, defaults)):
                 p = arg.arg + (f": {ast.unparse(arg.annotation)}" if arg.annotation else "")
                 if d is not None:
                     p += f" = {ast.unparse(d)}"
                 parts.append(p)
+                if a.posonlyargs and idx + 1 == len(a.posonlyargs):
+                    parts.append("/")
+            if a.vararg:
+                p = "*" + a.vararg.arg + (f": {ast.unparse(a.vararg.annotation)}" if a.vararg.annotation else "")
+                parts.append(p)
+            elif a.kwonlyargs:
+                parts.append("*")
             for arg, d in zip(a.kwonlyargs, a.kw_defaults):
                 p = arg.arg + (f": {ast.unparse(arg.annotation)}" if arg.annotation else "")
                 parts.append(p + (f" = {ast.unparse(d)}" if d is not None else ""))
+            if a.kwarg:
+                p = "**" + a.kwarg.arg + (f": {ast.unparse(a.kwarg.annotation)}" if a.kwarg.annotation else "")
+                parts.append(p)
             ret = f" -> {ast.unparse(node.returns)}" if node.returns else ""
-            return f"{name}({', '.join(parts)}){ret}"
+            prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
+            return f"{prefix}{name}({', '.join(parts)}){ret}"
     return f"{name}(...)"
 
 
